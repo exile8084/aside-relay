@@ -154,6 +154,18 @@ async def api_update_session(session_id: str, payload: dict):
             raise HTTPException(502, "Could not update the conversation.")
 
 
+def _model_config(value: object) -> dict:
+    """Aside 2 기본 모델(settings)은 fastMode 대신 speed 를 준다. 클라이언트가 기대하는 모양으로 맞춘다."""
+    item = value if isinstance(value, dict) else {}
+    speed = item.get("speed")
+    return {
+        "provider": str(item.get("provider") or ""),
+        "modelId": str(item.get("modelId") or ""),
+        "thinkingLevel": str(item.get("thinkingLevel") or "off"),
+        "fastMode": item["fastMode"] if isinstance(item.get("fastMode"), bool) else speed == "fast",
+    }
+
+
 @app.get("/api/models", dependencies=[Auth])
 async def api_models(session_id: str | None = None):
     try:
@@ -168,7 +180,7 @@ async def api_models(session_id: str | None = None):
         return {"items": [{"id": model["id"], "name": model["name"], "provider": model["provider"],
                            "thinkingLevels": model["availableThinkingLevels"],
                            "supportsFastMode": model["supportsFastMode"]} for model in available],
-                "current": current}
+                "current": _model_config(current)}
     except HTTPException:
         raise
     except Exception:
