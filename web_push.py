@@ -70,6 +70,15 @@ def validate_subscription(payload: dict) -> dict:
     }
 
 
+
+def _vapid_subject(origin: str) -> str:
+    """py-vapid(1.9+)은 sub 에 포트·경로가 붙은 URL 을 거부한다. 호스트만 남기고, 못 쓰면 고정 URL 을 쓴다."""
+    parts = urlsplit(origin)
+    host = parts.hostname or ""
+    if parts.scheme == "https" and re.fullmatch(r"[\w-]+(\.[\w-]+)+", host):
+        return f"https://{host}"
+    return "https://github.com"
+
 class WebPushStore:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -190,7 +199,7 @@ class WebPushStore:
                     response = await asyncio.to_thread(
                         webpush, subscription_info=record["subscription"], data=data,
                         vapid_private_key=str(self.key_path),
-                        vapid_claims={"sub": origin if origin.startswith("https:") else "https://github.com/mym0404/aside-relay"},
+                        vapid_claims={"sub": _vapid_subject(origin)},
                         ttl=PUSH_TTL_SEC, timeout=PUSH_TIMEOUT_SEC, headers={"Urgency": "high"},
                     )
                     log.info("Notification accepted by push service (status=%s).", response.status_code)
@@ -199,6 +208,6 @@ class WebPushStore:
                     if status in (404, 410) and self.subscriptions.get(subscription_id) == record:
                         self.unsubscribe(subscription_id)
                     log.warning("Notification delivery failed (status=%s).", status)
-                except Exception:
-                    log.error("Notification delivery failed.")
+                except Exception as error:
+                    log.error("Notification delivery failed (%s).", type(error).__name__, exc_info=True)
         await asyncio.gather(*(send(subscription_id, record) for subscription_id, record in list(self.subscriptions.items())))
