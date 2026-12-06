@@ -329,6 +329,15 @@ async def daemon_records(session_id: str) -> list:
     return value if isinstance(value, list) else []
 
 
+async def daemon_signature(session_id: str) -> tuple | None:
+    """대화가 바뀌었는지만 싸게 알아보는 지문. 본문 없이 행 목록(messageRows)만 본다."""
+    rows = await daemon.call("sessions.messageRows", {"accountId": ACCOUNT_ID, "sessionId": session_id})
+    if not isinstance(rows, list):
+        return None
+    last = rows[-1] if rows and isinstance(rows[-1], dict) else {}
+    return (len(rows), last.get("id"), last.get("timestamp"))
+
+
 async def load_messages(session_id: str, *, tail: int | None = None) -> tuple[list[dict], int]:
     """messages.jsonl 이 있으면 그것을, 없으면 데몬 기록을 읽는다. 오프셋은 파일일 때만 의미가 있다."""
     d = session_dir(session_id)
@@ -350,10 +359,16 @@ async def tail_messages(session_id: str, start_offset: int = 0,
         return
     f = d / "messages.jsonl"
     offset, seq, buf = start_offset, start_seq, b""
+    last_signature: tuple | None = None
     while True:
         if not f.exists():
             try:
+                signature = await daemon_signature(session_id)
+                if signature is not None and signature == last_signature:
+                    await asyncio.sleep(max(config.JSONL_POLL_SEC, 1.0))
+                    continue
                 records = await daemon_records(session_id)
+                last_signature = signature
                 cursor = 0
                 for obj in records:
                     if not isinstance(obj, dict):
