@@ -107,7 +107,10 @@ class DaemonClient:
                 await self._authorize()
 
     async def call(self, procedure: str, value: dict, *, mutation: bool = False):
-        return (await self.request("/trpc/" + procedure, value, mutation=mutation))["result"]["data"]
+        response = await self.request("/trpc/" + procedure, value, mutation=mutation)
+        # 반환값이 없는 변경 호출(예: sessions.delete)은 data 없이 result 만 온다.
+        result = response.get("result") if isinstance(response, dict) else None
+        return result.get("data") if isinstance(result, dict) else None
 
     async def extension(self, method: str, params: dict, binding: dict):
         return await self.request("/extension-bridge/command", {

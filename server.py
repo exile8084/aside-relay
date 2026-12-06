@@ -250,6 +250,10 @@ async def _tab_missing_handler(_request: Request, exc: browser.TabNotFound):
 
 @app.exception_handler(ReplError)
 async def _repl_error_handler(_request: Request, exc: ReplError):
+    detail = str(exc)
+    # 사라진 탭은 서버 오류가 아니다. 404 로 알려 클라이언트가 재시도를 멈추게 한다.
+    if "No open browser tab found" in detail or "CDP session detached" in detail:
+        return JSONResponse({"error": "tab_not_found", "detail": "That browser tab is no longer open."}, status_code=404)
     log.error("browser REPL failed: %s", exc)
     return JSONResponse({"error": "repl_error", "detail": runner.safe_run_error(exc)},
                         status_code=502)
