@@ -725,7 +725,8 @@ async def delete_session(session_id: str) -> bool:
     if directory is None or directory.resolve().parent != config.SESSIONS_DIR.resolve():
         return False
     proc = await asyncio.create_subprocess_exec(
-        config.ASIDE_BIN, "session", "delete", *_account_args(), session_id,
+        # Aside 2 CLI 는 비대화형 실행에서 --yes 없이는 삭제하지 않는다. 승인은 앱의 삭제 확인 대화상자가 받는다.
+        config.ASIDE_BIN, "session", "delete", *_account_args(), "--yes", session_id,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     out, _ = await _communicate(proc, timeout=30)
