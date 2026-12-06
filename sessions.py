@@ -428,10 +428,19 @@ async def live_sessions() -> list[dict]:
         return []
     items = []
     for line in text.splitlines():
-        match = re.fullmatch(r"([A-Za-z0-9]{12,32})  (\S+)  (ephemeral|persistent)  (.*?)  (\S+)", line)
-        if not match:
+        # Aside 2 CLI: 탭 구분 + 헤더 줄 (ID STATUS TYPE TITLE UPDATED)
+        parts = line.split("\t")
+        if len(parts) >= 5:
+            if parts[0] == "ID":
+                continue
+            sid, status, kind, title, updated = parts[0], parts[1], parts[2], "\t".join(parts[3:-1]), parts[-1]
+        else:
+            match = re.fullmatch(r"([A-Za-z0-9]{12,32})  (\S+)  (ephemeral|persistent)  (.*?)  (\S+)", line)
+            if not match:
+                raise RuntimeError("Unrecognized Aside session list output")
+            sid, status, kind, title, updated = match.groups()
+        if kind not in ("ephemeral", "persistent") or not re.fullmatch(r"[A-Za-z0-9]{12,32}", sid):
             raise RuntimeError("Unrecognized Aside session list output")
-        sid, status, kind, title, updated = match.groups()
         items.append({"id": sid, "status": status, "ephemeral": kind == "ephemeral",
                       "title": title, "updatedAt": updated})
     return items
