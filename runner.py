@@ -735,7 +735,10 @@ async def delete_session(session_id: str) -> bool:
     if proc.returncode != 0 and text != "Session not found":
         return False
     try:
-        await asyncio.to_thread(shutil.rmtree, directory)
+        # Aside 2 CLI 가 이미 파일을 지웠을 수 있다. 없는 디렉터리는 삭제 완료로 본다.
+        await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=False) if directory.exists() else None
+    except FileNotFoundError:
+        pass
     except OSError:
         log.exception("session files deletion failed session=%s", session_id)
         return False
