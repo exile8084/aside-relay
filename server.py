@@ -206,15 +206,17 @@ async def api_select_model(session_id: str, payload: dict):
             if sessions.session_dir(session_id) is None:
                 raise HTTPException(404, "unknown session")
             session = await daemon.call("sessions.get", {"accountId": ACCOUNT_ID, "sessionId": session_id})
-            current = session["model"]
+            current = _model_config(session.get("model"))
+            fast = bool(payload.get("fastMode", current["fastMode"])) and bool(selected["supportsFastMode"])
             model = {"provider": selected["provider"], "modelId": selected["id"],
                      "thinkingLevel": thinking_level if thinking_level is not None
                          else current["thinkingLevel"] if current["thinkingLevel"] in levels
                          else "high" if "high" in levels else levels[0],
-                     "fastMode": bool(current["fastMode"] and selected["supportsFastMode"])}
+                     # Aside 2 는 fastMode 대신 speed("standard"/"fast")로 저장한다.
+                     "speed": "fast" if fast else "standard"}
             updated = await daemon.call("sessions.update", {"accountId": ACCOUNT_ID,
                 "sessionId": session_id, "model": model}, mutation=True)
-        return updated["model"]
+        return _model_config(updated["model"])
     except HTTPException:
         raise
     except Exception:
