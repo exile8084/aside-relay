@@ -306,9 +306,41 @@ def read_messages(session_id: str, *, tail: int | None = None) -> tuple[list[dic
     return msgs, offset
 
 
+def _normalize_records(records: list, tail: int | None = None) -> list[dict]:
+    """데몬 sessions.messages 레코드를 messages.jsonl 과 같은 seq 규칙으로 정규화한다."""
+    msgs: list[dict] = []
+    seq = 0
+    for obj in records:
+        if not isinstance(obj, dict):
+            seq += 1
+            continue
+        m = normalize(obj, seq)
+        seq += 1
+        if m:
+            msgs.append(m)
+    if tail:
+        msgs = msgs[-tail:]
+    return msgs
+
+
+async def daemon_records(session_id: str) -> list:
+    """Aside 2.0 은 대화 기록을 messages.jsonl 이 아니라 데몬 DB 에 둔다."""
+    value = await daemon.call("sessions.messages", {"accountId": ACCOUNT_ID, "sessionId": session_id})
+    return value if isinstance(value, list) else []
+
+
+async def load_messages(session_id: str, *, tail: int | None = None) -> tuple[list[dict], int]:
+    """messages.jsonl 이 있으면 그것을, 없으면 데몬 기록을 읽는다. 오프셋은 파일일 때만 의미가 있다."""
+    d = session_dir(session_id)
+    if d is not None and (d / "messages.jsonl").exists():
+        return read_messages(session_id, tail=tail)
+    return _normalize_records(await daemon_records(session_id), tail), 0
+
+
 async def tail_messages(session_id: str, start_offset: int = 0,
                         start_seq: int = 0) -> AsyncIterator[dict]:
-    """messages.jsonl 에 새로 붙는 줄을 정규화해서 흘려보낸다."""
+    """messages.jsonl 에 새로 붙는 줄을 정규화해서 흘려보낸다.
+    파일이 없는 세션(Aside 2.0)은 데몬 기록을 주기적으로 읽어 새 메시지만 흘려보낸다."""
     d = session_dir(session_id)
     deadline = time.time() + 30
     while d is None and time.time() < deadline:
@@ -319,6 +351,27 @@ async def tail_messages(session_id: str, start_offset: int = 0,
     f = d / "messages.jsonl"
     offset, seq, buf = start_offset, start_seq, b""
     while True:
+        if not f.exists():
+            try:
+                records = await daemon_records(session_id)
+                cursor = 0
+                for obj in records:
+                    if not isinstance(obj, dict):
+                        cursor += 1
+                        continue
+                    if cursor >= seq:
+                        m = normalize(obj, cursor)
+                        if m:
+                            yield m
+                    cursor += 1
+                seq = max(seq, cursor)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("daemon message poll failed session=%s", session_id, exc_info=True)
+            # 데몬 기록은 세션 전체를 매번 가져오므로 파일 폴링보다 느리게 돈다.
+            await asyncio.sleep(max(config.JSONL_POLL_SEC, 1.0))
+            continue
         try:
             if f.exists():
                 size = f.stat().st_size
