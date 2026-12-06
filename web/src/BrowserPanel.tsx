@@ -31,6 +31,10 @@ import { Dialog, DialogActions, DialogDescription } from "./Dialog"
 const TAB_REFRESH_INTERVAL_MS = 2_000
 const PREVIEW_REFRESH_INTERVAL_MS = 1_000
 const THUMBNAIL_REFRESH_INTERVAL_MS = 10_000
+const THUMBNAIL_MAX_BACKOFF_MS = 120_000
+const THUMBNAIL_MAX_IN_FLIGHT = 2
+// 썸네일 캡처가 연결을 독점해 모델 목록 같은 요청이 밀리지 않도록 동시 실행 수를 제한한다.
+let thumbnailCapturesInFlight = 0
 const BROWSER_REQUEST_TIMEOUT_MS = 60_000
 const ICON_SIZE = 20
 const ICON_STROKE = 1.8
@@ -526,6 +530,13 @@ function TabThumbnail({ tab, request, sessionQuery }: { tab: BrowserTab; request
   const thumbnailRef = useRef<HTMLSpanElement>(null)
   const objectUrlRef = useRef<string | undefined>(undefined)
   const isAsleep = tab.loaded === false
+  const failuresRef = useRef(0)
+  const nextAttemptAtRef = useRef(0)
+
+  useEffect(() => {
+    failuresRef.current = 0
+    nextAttemptAtRef.current = 0
+  }, [tab.targetId])
 
   useEffect(() => {
     const element = thumbnailRef.current
@@ -536,16 +547,27 @@ function TabThumbnail({ tab, request, sessionQuery }: { tab: BrowserTab; request
   }, [])
 
   const capture = useCallback(async (signal: AbortSignal) => {
+    if (Date.now() < nextAttemptAtRef.current || thumbnailCapturesInFlight >= THUMBNAIL_MAX_IN_FLIGHT) return
+    thumbnailCapturesInFlight += 1
     try {
       const response = await request(`/api/tabs/${encodeURIComponent(tab.targetId)}/shot?fresh=true${sessionQuery}`, { cache: "no-store", signal })
       const blob = await response.blob()
-      if (signal.aborted || !blob.type.startsWith("image/")) return
+      if (signal.aborted) return
+      if (!blob.type.startsWith("image/")) throw new Error("Thumbnail is not an image.")
+      failuresRef.current = 0
+      nextAttemptAtRef.current = 0
       const previousUrl = objectUrlRef.current
       objectUrlRef.current = URL.createObjectURL(blob)
       setSrc(objectUrlRef.current)
       if (previousUrl) URL.revokeObjectURL(previousUrl)
-    } catch {
-      // Keep the last thumbnail while the next automatic capture retries.
+    } catch (error) {
+      if (signal.aborted) return
+      // 탭이 없어졌으면 다시 요청하지 않는다. 그 밖의 실패는 지수적으로 간격을 늘린다.
+      failuresRef.current += 1
+      const backoff = Math.min(THUMBNAIL_MAX_BACKOFF_MS, THUMBNAIL_REFRESH_INTERVAL_MS * 2 ** (failuresRef.current - 1))
+      nextAttemptAtRef.current = Date.now() + (getErrorStatus(error) === 404 ? Infinity : backoff)
+    } finally {
+      thumbnailCapturesInFlight -= 1
     }
   }, [request, tab.targetId, sessionQuery])
 
